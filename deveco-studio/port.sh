@@ -84,6 +84,10 @@ usage() {
   cat <<EOF
 构建跨发行版、解压即用的 DevEco Studio 通用 tarball。
 
+默认在 Docker 镜像 port-linux-base 内构建：直接执行本脚本即可，脚本会自动进入容器；
+镜像不存在时尝试用仓库根 Dockerfile 构建。宿主直跑请加 --local（需自行安装
+7z/bsdtar/jq 等依赖）。
+
 源提供方式：通过 -m/-c/-i 显式指定（本地路径或 http(s):// 地址），或在未指定时由脚本
 自动探测当前目录下的压缩包（devecostudio-mac-*.zip、commandline-tools-linux-*.zip、
 idea-*.tar.gz），按文件名 glob 自行判断。Mac 源的文件名/地址中须含版本号。
@@ -97,7 +101,7 @@ idea-*.tar.gz），按文件名 glob 自行判断。Mac 源的文件名/地址�
 
 用法：
   port.sh -m MAC [-c CLI] [-i IDEA] [-v PKGVER] [-a IDEAVER]
-                          [-x] [-n] [-I DIR] [-P] [--clear-all]
+                          [-x] [-n] [-I DIR] [-P] [--local] [--clear-all]
 
   -m, --mac MAC           Mac 源：本地路径（devecostudio-mac-<ver>.zip）或以 http(s):// 开头的下载地址
                          （构建时必填，文件名/地址须含版本号；纯 --install 复用已有树时可省略）
@@ -109,13 +113,224 @@ idea-*.tar.gz），按文件名 glob 自行判断。Mac 源的文件名/地址�
   -n, --no-download       纯本地模式：三个源都必须本地提供，禁止联网下载
   -I, --install DIR        将组装好的应用树直接安装到指定文件夹（含 bin/、jbr/ 等），不再打包成 tar.gz
   -P, --no-package        跳过打包 tar.gz（通常与 --install 搭配，本地使用无需打包）
+  --local, --no-docker     在宿主直接运行，不进入 Docker（需自行安装 7z/bsdtar/jq 等）
   --clear-all              清除中间产物与下载缓存（build/work/ 与 build/cache/）后退出，不执行构建；最终产物 build/out/ 保留
   --clear-build            清除整合包（build/work/devecostudio-*）与 Mac 权限缓存（build/work/mac_fixed），保留解压源（cli/idea/mac_dmg/mac_zip）与下载缓存，重 build 时跳过解压、重新迁移并修复 Mac 文件权限后再组装
   --clear-env              清理 DevEco Studio 的 IDE 配置/缓存/状态（~/.cache/Huawei、~/.config/Huawei、~/.local/share/Huawei、~/.local/share/applications/jetbrains-deveco-studio.desktop）后退出，便于重新使用 IDE；不触碰 SDK / 模拟器（用 --clear-sdk）
   --clear-sdk              清理 SDK 与模拟器（~/.Huawei/Sdk、~/.Huawei/Emulator 及 \$DEVECO_LIBRARY_DIR 下同名目录，体积大需重新下载）；删除前二次确认
   -h, --help               显示帮助信息并退出
+
+环境变量：
+  PORT_IMAGE=<name>        Docker 镜像名（默认 port-linux-base）
+  PORT_NO_DOCKER=1         等同于 --local，不进入 Docker
+  PORT_IN_DOCKER=1         标记已在容器内（脚本自举时自动设置，通常无需手动）
 EOF
 }
+
+# --------------------------------------------------------------------------- #
+# Docker 自举
+#
+# 默认在仓库根 Dockerfile 构建出的 port-linux-base 镜像内执行，避免宿主缺少
+# 7z/bsdtar/jq 等依赖。--local / PORT_NO_DOCKER=1 可回到宿主直跑；帮助与清理
+# 类操作始终留在宿主（它们要读写宿主的 ~/.config、~/.Huawei 等目录）。
+# --------------------------------------------------------------------------- #
+PORT_IMAGE="${PORT_IMAGE:-port-linux-base}"
+
+_port_abspath() {
+  local p="$1"
+  if command -v realpath >/dev/null 2>&1; then
+    realpath -m -- "$p" 2>/dev/null && return 0
+  fi
+  case "$p" in
+  /*) printf '%s\n' "$p" ;;
+  *) printf '%s/%s\n' "$(pwd -P)" "$p" ;;
+  esac
+}
+
+declare -A _port_mount_targets=()
+_port_mounts=()
+_port_add_mount() {
+  local spec="$1" target="$2"
+  if [[ -z "${_port_mount_targets[$target]:-}" ]]; then
+    _port_mount_targets[$target]=1
+    _port_mounts+=("$spec")
+  fi
+}
+
+# 预扫描参数：去掉 --local/--no-docker，保留其余参数供宿主或容器解析。
+_port_fwd=()
+_port_host_mode=0
+_port_local_mode=0
+while (($#)); do
+  case "$1" in
+  --local | --no-docker)
+    _port_local_mode=1
+    shift
+    ;;
+  -h | --help | --clear-all | --clear-build | --clear-env | --clear-sdk)
+    _port_host_mode=1
+    _port_fwd+=("$1")
+    shift
+    ;;
+  -m | --mac | -c | --cli | -i | --idea | -v | --pkgver | -a | --ideaver | -I | --install)
+    _port_fwd+=("$1")
+    if (($# >= 2)); then
+      _port_fwd+=("$2")
+      shift 2
+    else
+      shift
+    fi
+    ;;
+  --)
+    _port_fwd+=("$@")
+    break
+    ;;
+  *)
+    _port_fwd+=("$1")
+    shift
+    ;;
+  esac
+done
+
+_port_in_container=0
+if [[ -f /.dockerenv || -f /run/.containerenv ]]; then
+  _port_in_container=1
+fi
+if [[ "${PORT_IN_DOCKER:-0}" == "1" ]]; then
+  _port_in_container=1
+fi
+
+_port_use_docker=1
+if ((_port_host_mode || _port_local_mode || _port_in_container)); then
+  _port_use_docker=0
+fi
+if [[ "${PORT_NO_DOCKER:-0}" == "1" || "${PORT_DOCKER:-1}" == "0" ]]; then
+  _port_use_docker=0
+fi
+
+if ((_port_use_docker)); then
+  command -v docker >/dev/null 2>&1 ||
+    die "未找到 docker；请安装 Docker，或加 --local 在宿主直跑（需自行安装 7z/bsdtar/jq 等）"
+
+  _port_host_pwd="$(pwd -P)"
+  _port_script_dir="$(cd -- "$(dirname -- "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd -P)"
+
+  # 镜像缺失时：默认镜像 + 仓库根存在 Dockerfile -> 自动构建。
+  # 当前 Dockerfile 不依赖构建上下文，用只含 Dockerfile 的临时目录构建，
+  # 避免把案例目录里数 GB 的源包发给 dockerd。
+  _port_image_err=""
+  if ! _port_image_err="$(docker image inspect "$PORT_IMAGE" 2>&1 >/dev/null)"; then
+    case "$_port_image_err" in
+    *"No such image"* | *"no such image"*)
+      if [[ "$PORT_IMAGE" == "port-linux-base" && -f "$_port_script_dir/../Dockerfile" ]]; then
+        log "未找到镜像 $PORT_IMAGE，使用仓库根 Dockerfile 自动构建（首次可能需要几分钟）..."
+        _port_build_ctx="$(mktemp -d)"
+        cp -f "$_port_script_dir/../Dockerfile" "$_port_build_ctx/Dockerfile"
+        if ! docker build --build-arg "IS_CHINA=${IS_CHINA:-1}" -t "$PORT_IMAGE" "$_port_build_ctx"; then
+          rm -rf "$_port_build_ctx"
+          die "构建 Docker 镜像 $PORT_IMAGE 失败；请手动执行 docker build -t $PORT_IMAGE .，或加 --local 直跑"
+        fi
+        rm -rf "$_port_build_ctx"
+      else
+        die "未找到 Docker 镜像 $PORT_IMAGE；请先在仓库根目录执行 docker build -t $PORT_IMAGE .，或加 --local 直跑"
+      fi
+      ;;
+    *)
+      die "无法使用 Docker 镜像 $PORT_IMAGE：$_port_image_err"
+      ;;
+    esac
+  fi
+
+  _port_add_mount "type=bind,src=$_port_host_pwd,dst=/src" /src
+  _port_add_mount "type=bind,src=$_port_script_dir,dst=/port-script,readonly" /port-script
+
+  _port_docker_fwd=()
+  _port_install_host=""
+  _port_seen_dd=0
+  for ((_port_i = 0; _port_i < ${#_port_fwd[@]}; _port_i++)); do
+    _port_arg="${_port_fwd[_port_i]}"
+    if ((_port_seen_dd)); then
+      _port_docker_fwd+=("$_port_arg")
+      continue
+    fi
+    case "$_port_arg" in
+    --)
+      _port_seen_dd=1
+      _port_docker_fwd+=("$_port_arg")
+      ;;
+    -m | --mac | -c | --cli | -i | --idea)
+      _port_val="${_port_fwd[_port_i+1]-}"
+      if [[ -n "$_port_val" && "$_port_val" != http://* && "$_port_val" != https://* ]]; then
+        _port_abs="$(_port_abspath "$_port_val")"
+        if [[ "$_port_abs" != "/" && -e "$_port_abs" ]]; then
+          _port_add_mount "type=bind,src=$_port_abs,dst=$_port_abs,readonly" "$_port_abs"
+        fi
+        _port_docker_fwd+=("$_port_arg" "$_port_abs")
+      else
+        _port_docker_fwd+=("$_port_arg" "$_port_val")
+      fi
+      _port_i=$((_port_i + 1))
+      ;;
+    -I | --install)
+      _port_val="${_port_fwd[_port_i+1]-}"
+      if [[ -n "$_port_val" ]]; then
+        _port_abs="$(_port_abspath "$_port_val")"
+        if [[ "$_port_abs" == "/" ]]; then
+          die "--install 不能使用根目录 /"
+        fi
+        mkdir -p -- "$_port_abs" || die "无法创建安装目录：$_port_abs"
+        _port_install_host="$_port_abs"
+        _port_docker_fwd+=("$_port_arg" "/install")
+        _port_i=$((_port_i + 1))
+      else
+        _port_docker_fwd+=("$_port_arg")
+      fi
+      ;;
+    *)
+      _port_docker_fwd+=("$_port_arg")
+      ;;
+    esac
+  done
+  if [[ -n "$_port_install_host" ]]; then
+    _port_add_mount "type=bind,src=$_port_install_host,dst=/install" /install
+    log "安装目录：$_port_install_host（容器内挂载为 /install，构建后写回宿主）"
+  fi
+
+  _port_docker_args=(run --rm --init)
+  if [[ -t 0 && -t 1 ]]; then
+    _port_docker_args+=(-it)
+  else
+    _port_docker_args+=(-i)
+  fi
+  # rootless Docker 里容器 uid 0 才映射到宿主当前用户；此时若再 --user 1000
+  # 会映射到宿主 subuid，反而无法写挂载目录。rootful 则显式用宿主 UID/GID，
+  # 避免产物落在宿主上变成 root 所有。
+  _port_security_opts="$(docker info --format '{{json .SecurityOptions}}' 2>/dev/null || true)"
+  if [[ "$_port_security_opts" == *rootless* ]]; then
+    _port_docker_args+=(-e HOME=/tmp -e PORT_IN_DOCKER=1)
+  else
+    _port_docker_args+=(--user "$(id -u):$(id -g)" -e HOME=/tmp -e PORT_IN_DOCKER=1)
+  fi
+  for _port_var in IS_CHINA CDN DEBUG NPROC HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy; do
+    if [[ -n "${!_port_var:-}" ]]; then
+      _port_docker_args+=(-e "$_port_var=${!_port_var}")
+    fi
+  done
+  for _port_mount in "${_port_mounts[@]}"; do
+    _port_docker_args+=(--mount "$_port_mount")
+  done
+  _port_docker_args+=(-w /src "$PORT_IMAGE" /port-script/port.sh)
+
+  log "进入 Docker 构建（镜像：$PORT_IMAGE；加 --local 可跳过）..."
+  exec docker "${_port_docker_args[@]}" "${_port_docker_fwd[@]}"
+fi
+
+# 非 Docker 路径：把去掉 --local 的参数交给主解析器。
+if ((${#_port_fwd[@]})); then
+  set -- "${_port_fwd[@]}"
+else
+  set --
+fi
 
 # --------------------------------------------------------------------------- #
 # 依赖检测
@@ -215,13 +430,34 @@ copy_top_entries() {
 # --------------------------------------------------------------------------- #
 # 解压
 # --------------------------------------------------------------------------- #
+# 解压缓存指纹：源文件「大小 + mtime + ctime」（纳秒精度）。只判断解压目录
+# 是否存在，会在换版本后误复用旧树（例如把 26.0.0.865 的解压结果组装成
+# 26.0.1.450），因此每次解压成功写一个 .stamp-* 文件，源文件变化时自动重新解压。
+source_stamp() {
+  # 用纳秒时间戳，同一秒内替换同尺寸文件也能识别。
+  stat -c '%s|%y|%z' -- "$1" 2>/dev/null || printf 'missing\n'
+}
+
+stamp_matches() {
+  [[ -f "$1" && "$(cat "$1")" == "$2" ]]
+}
+
+write_stamp() {
+  mkdir -p "$(dirname "$1")"
+  printf '%s\n' "$2" >"$1"
+}
+
 extract_mac_dmg() {
   # $1=mac zip 路径；输出 work/mac_dmg 下的 Contents；返回 Contents 路径
   local zip_path="$1"
   local out="$WORK_DIR/mac_dmg"
   local contents="$out/DevEco-Studio/DevEco-Studio.app/Contents"
-  if [[ -d "$contents/plugins" && -f "$contents/Resources/product-info.json" ]]; then
-    log "复用已解压的 Mac DMG（如需强制重解压请运行 --clear-all）"
+  local stamp="$WORK_DIR/.stamp-mac"
+  local want
+  want="$(source_stamp "$zip_path")"
+  if [[ -d "$contents/plugins" && -f "$contents/Resources/product-info.json" ]] &&
+    stamp_matches "$stamp" "$want"; then
+    log "复用已解压的 Mac DMG（源未变化；如需强制重解压请运行 --clear-all）"
     echo "$contents"
     return 0
   fi
@@ -246,6 +482,7 @@ extract_mac_dmg() {
     >/dev/null || die "解压 Mac DMG 失败"
   [[ -d "$contents/plugins" && -f "$contents/Resources/product-info.json" ]] ||
     die "Mac DMG 解压失败（缺少 plugins/ 或 product-info.json）"
+  write_stamp "$stamp" "$want"
   echo "$contents"
 }
 
@@ -365,8 +602,12 @@ extract_cli() {
   local zip_path="$1"
   local dest="$WORK_DIR/cli"
   local cli="$dest/command-line-tools"
-  if [[ -d "$cli" && -n "$(ls -A "$cli" 2>/dev/null)" ]]; then
-    log "复用已解压的 CLI 工具（如需强制重解压请运行 --clear-all）"
+  local stamp="$WORK_DIR/.stamp-cli"
+  local want
+  want="$(source_stamp "$zip_path")"
+  if [[ -d "$cli" && -n "$(ls -A "$cli" 2>/dev/null)" ]] &&
+    stamp_matches "$stamp" "$want"; then
+    log "复用已解压的 CLI 工具（源未变化；如需强制重解压请运行 --clear-all）"
     echo "$cli"
     return 0
   fi
@@ -376,6 +617,7 @@ extract_cli() {
   # bsdtar 能正确保留符号链接（7z 会拒收、unzip 会损坏它们）
   bsdtar -xf "$zip_path" -C "$dest" || die "解压 CLI zip 失败（需要 bsdtar 才能保留符号链接）"
   [[ -d "$cli" ]] || cli="$dest" # 极少数扁平结构回退
+  write_stamp "$stamp" "$want"
   echo "$cli"
 }
 
@@ -383,10 +625,13 @@ extract_idea() {
   # $1=idea tarball 路径；解压到 work/idea，返回 idea-IU-* 目录
   local tar_path="$1"
   local dest="$WORK_DIR/idea"
+  local stamp="$WORK_DIR/.stamp-idea"
+  local want
+  want="$(source_stamp "$tar_path")"
   local idea
   idea="$(find "$dest" -maxdepth 1 -type d -name 'idea-IU-*' 2>/dev/null | head -1)"
-  if [[ -n "$idea" ]]; then
-    log "复用已解压的 IntelliJ IDEA（如需强制重解压请运行 --clear-all）"
+  if [[ -n "$idea" ]] && stamp_matches "$stamp" "$want"; then
+    log "复用已解压的 IntelliJ IDEA（源未变化；如需强制重解压请运行 --clear-all）"
     echo "$idea"
     return 0
   fi
@@ -396,6 +641,7 @@ extract_idea() {
   tar -xzf "$tar_path" -C "$dest" || die "解压 IDEA tarball 失败"
   idea="$(find "$dest" -maxdepth 1 -type d -name 'idea-IU-*' 2>/dev/null | head -1)"
   [[ -n "$idea" ]] || die "IDEA 解压后未找到 idea-IU-* 目录"
+  write_stamp "$stamp" "$want"
   echo "$idea"
 }
 
@@ -942,6 +1188,9 @@ assemble() {
 # --------------------------------------------------------------------------- #
 install_tree() {
   local src="$1" dest="$2"
+  # install_tree 会删除 dest 中不与 src 同名的顶层条目，绝不允许根目录。
+  [[ -n "$dest" && "$(_port_abspath "$dest")" != "/" ]] ||
+    die "拒绝安装到根目录 /"
   log "安装到 $dest ..."
   mkdir -p "$dest"
   # 删除 dest 中不在 src 里的顶层条目（刷新旧安装残留）
@@ -1144,7 +1393,10 @@ while [[ $# -gt 0 ]]; do
     shift
     ;;
   -I | --install)
-    INSTALL_DIR="$2"
+    INSTALL_DIR="${2:-}"
+    [[ -n "$INSTALL_DIR" ]] || die "--install 目录不能为空"
+    [[ "$(_port_abspath "$INSTALL_DIR")" != "/" ]] ||
+      die "--install 不能使用根目录 /"
     shift 2
     ;;
   -P | --no-package)

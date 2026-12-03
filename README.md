@@ -52,6 +52,10 @@ docker run --rm -v "$PWD":/src port-linux-base ./port.sh -p deb
 
 产物 deb/rpm 落在各案例目录内（如 `workbuddy/build/`），经 `-v "$PWD":/src` 直接回写宿主机。
 
+`deveco-studio/port.sh` 已内置 Docker 自举：在案例目录直接执行 `./port.sh ...`
+即自动进入 `port-linux-base`（镜像缺失时尝试用仓库根 `Dockerfile` 构建），
+无需手动 `docker run`；加 `--local` 可回到宿主直跑。
+
 ## 本地直跑依赖
 
 > 移植过程统一在 Docker 容器内执行（优先使用上述 `port-linux-base` 基础镜像），

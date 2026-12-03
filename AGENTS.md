@@ -52,6 +52,13 @@ docker run --rm -it -v "$PWD":/src port-linux-base bash          # 交互式
 docker run --rm -v "$PWD":/src port-linux-base ./port.sh -p deb  # 一键构建
 ```
 
+- 脚本可选内置 Docker 自举（参考 `deveco-studio/port.sh`）：默认在
+  `port-linux-base` 内执行，`--local` / `PORT_NO_DOCKER=1` 回宿主直跑，
+  `PORT_IN_DOCKER=1` 防递归；`--help` 与 `--clear-*` 留在宿主执行。
+- 自举时挂载 `$PWD:/src`，脚本目录只读挂载；`--install DIR` 挂到 `/install`。
+  rootful Docker 用宿主 UID/GID 运行，rootless Docker 检测到
+  `SecurityOptions` 含 `rootless` 时省去 `--user`（容器 root 才映射到宿主用户）。
+
 - 直接使用 `debian:13` 时，若 `IS_CHINA=1`（中国网络环境），启动容器后必须先将 apt 镜像源替换为清华大学源，再执行 `apt` 相关操作：
 
 ```bash

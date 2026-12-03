@@ -15,6 +15,9 @@
   因此放哪都能跑；
 - **不再需要 `.desktop` 文件**（自包含目录自带图标与启动逻辑）。
 
+脚本默认在 `port-linux-base` Docker 镜像内构建，宿主只需装好 Docker；加
+`--local` 可改为宿主直跑（需自行安装 `7z`/`bsdtar`/`jq` 等依赖）。
+
 所有平台相关的逆向/适配细节见 [`AGENTS.md`](AGENTS.md)。
 
 ## 三个上游源
@@ -56,9 +59,36 @@ Mac vs IDEA 三列并排），破坏性差异（如 Mac 自带 JBR 21 而 IDEA �
 **整行标红**并告警，防止窜台；随后还会审核 Mac `build.txt` 与 IDEA tarball
 `build.txt` 的构建号前缀一致性，不一致直接中止。
 
+## Docker 构建（默认）
+
+脚本会**自动进入 Docker**，无需手动拼 `docker run`。在仓库根目录先构建一次统一
+基础镜像（之后直接执行 `./port.sh` 即可）：
+
+```bash
+cd ..                       # 回到 port-linux 仓库根目录
+docker build -t port-linux-base .
+# 非中国网络环境：docker build --build-arg IS_CHINA=0 -t port-linux-base .
+
+cd deveco-studio
+./port.sh                   # 自动探测当前目录的三个源并进入容器构建
+```
+
+- 镜像不存在时，若脚本旁边能找到仓库根 `Dockerfile`，会尝试自动构建
+  `port-linux-base`（自动构建按 `IS_CHINA` 选择镜像源，默认 `1`；非中国网络
+  可先 `export IS_CHINA=0`）；否则提示先手动构建。
+- 容器内以 `-v "$PWD":/src` 的方式挂载当前目录，`build/` 产物直接写回宿主。
+- `--install DIR` 会把 `DIR` 挂载为 `/install`，组装完直接装回宿主目录。
+- 本地源路径（`-m`/`-c`/`-i`）若在 `/src` 之外，会额外只读挂载进容器。
+- `rootless` Docker 会自动以容器 root 运行（映射为宿主当前用户），避免挂载目录
+  权限不足；rootful Docker 则用宿主 UID/GID 运行，产物不会变成 root 所有。
+- 需要换镜像：`PORT_IMAGE=<name> ./port.sh ...`。
+- 调试脚本本身或宿主已装齐依赖：`./port.sh --local ...`
+  （别名 `--no-docker`，或 `PORT_NO_DOCKER=1`）。
+- `--help` 与 `--clear-*` 始终在宿主执行，因为它们要读写宿主用户目录。
+
 ## 目录布局
 
-所有产物固定写在脚本同级的 **`build/`** 目录下：
+所有产物固定写在**当前工作目录**（通常就是脚本所在目录）的 **`build/`** 下：
 
 ```
 build/
@@ -67,8 +97,11 @@ build/
 └── out/     # 最终产物（tarball，可选 install-cli-tools.sh）
 ```
 
-- 中间产物**默认保留**：第二次用本地包构建时直接复用 `build/work/` 与
-  `build/cache/`，不再解压、不再下载，省时省资源。
+- 中间产物**默认保留**：第二次用**同一批源文件**构建时直接复用 `build/work/`
+  与 `build/cache/`，不再解压、不再下载，省时省资源。
+- 换版本/换源文件时会**自动重新解压**：脚本按源文件的大小、mtime、ctime
+  （纳秒精度）生成指纹（`build/work/.stamp-*`），指纹不符即丢弃旧解压树，
+  不会把旧版内容组装进新版本。无需先手动清缓存。
 - 想强制重新解压/下载：`./port.sh --clear-all` 清除 `build/work/` 与
   `build/cache/` 后退出（最终产物 `build/out/` 保留）。
 - 仅清除整合包（保留解压源与下载缓存）：`./port.sh --clear-build`。
@@ -187,6 +220,11 @@ tar -xzf devecostudio-<pkgver>-linux-x86_64.tar.gz -C ~/apps
 
 ## 依赖
 
+**默认（Docker）**：宿主只需 `bash` 与 `docker`；`7z`/`bsdtar`/`jq` 等全部在
+`port-linux-base` 镜像内，见上文「Docker 构建」。
+
+**`--local` 宿主直跑**：
+
 - `bash`（构建脚本本身，仅 Linux）
 - 外部工具：`7z`（p7zip，解 Mac DMG）、**`bsdtar`（解 CLI zip，必须能保留符号链接）**、
   `jq`、`tar`、`strip`、`curl` 或 `wget`（下载）
@@ -194,6 +232,7 @@ tar -xzf devecostudio-<pkgver>-linux-x86_64.tar.gz -C ~/apps
   > `bsdtar` 来自 libarchive 项目。发行版打包不同：Arch 上随 `libarchive` 包提供，
   > 而 **Fedora / RHEL 上是独立包 `bsdtar`**（仅靠 `libarchive` 库包不会装到该命令），
   > 需用 `sudo dnf install bsdtar` 安装。Debian/Ubuntu 上同样有独立包 `bsdtar`。
+  > 缺 `bsdtar` 时 CLI zip 会解压失败，因此默认走 Docker；不要用 `7z`/`unzip` 替代。
 - 运行时系统库（解压后运行需要）：`libxss` `libxtst` `nss` `alsa-lib`
   `libxcrypt-compat` `freetype2` `libpulse`；中文输入法需 `fcitx5`
 

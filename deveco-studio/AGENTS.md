@@ -75,6 +75,31 @@ tarball `build.txt`（`IU-261...`）的**大版本（第一段）**；仅第一�
 小构建号）属正常，放行。
 DMG 配错 IDEA 快照（否则只有 JBR/原生库错位，产出坏包）。
 
+## Docker 自举（默认执行路径）
+
+`port.sh` 在参数解析之前先做一层 Docker 自举，默认把整个构建放进仓库根
+`Dockerfile` 产出的 `port-linux-base` 镜像里，宿主不再需要 `7z`/`bsdtar`：
+`bsdtar` 是 CLI zip 保留符号链接的唯一可靠解压器，宿主缺失时构建必失败。
+
+实现要点（改脚本时勿破坏）：
+
+- **先预扫描参数**：`--local`/`--no-docker` 只被自举层消费，其余参数原样转发。
+- **宿主模式**：`-h`/`--help`、`--clear-all`、`--clear-build`、`--clear-env`、
+  `--clear-sdk` 不进入容器——它们要读写宿主的 `~/.config`、`~/.Huawei` 等目录。
+- **挂载**：`$PWD → /src`（可写，`build/` 落回宿主）、脚本目录 →
+  `/port-script`（只读）；本地源文件在 `/src` 之外时按原绝对路径只读挂载；
+  `--install DIR` 解析为绝对路径后挂到 `/install`，容器内参数改写为 `-I /install`。
+- **镜像**：默认 `port-linux-base`；缺失且默认镜像名 + 仓库根存在 `Dockerfile`
+  时，用只含 Dockerfile 的临时目录自动 `docker build`（避免把数 GB 源包当上下文）。
+- **用户映射**：rootful Docker 用 `--user $(id -u):$(id -g)`，产物不会变成 root
+  所有；rootless Docker 不能这样——容器 uid 0 才映射到宿主用户，`--user 1000`
+  会映射到 subuid 而无法写挂载目录，故检测到 `SecurityOptions` 含 `rootless`
+  时省略 `--user`。
+- **递归保护**：`PORT_IN_DOCKER=1` 或 `/.dockerenv`/`/run/.containerenv` 存在时
+  不再自举。
+- **构建根**：`ROOT="$(pwd)/build"`，因此务必在案例目录（源包所在目录）执行；
+  自举层挂载的 `/src` 就是宿主 `$PWD`，容器内外行为一致。
+
 ## 魔法，按区域
 
 ### Emulator（`Emulator.exe` 软链）
@@ -324,12 +349,16 @@ DMG 内跨平台 Python 工具，来自 DMG 非 CLI。
   -n, --no-download       纯本地模式：三源皆须本地提供，禁联网
   -I, --install DIR        组装后直接装到指定目录（免打包）
   -P, --no-package        跳过打包 tar.gz（常配 --install）
+  --local                  宿主直跑，不进入 Docker（需自装 7z/bsdtar/jq 等）
   --clear-all              清 build/work/ 与 build/cache/ 后退出
   --clear-build            清整合包与 mac_fixed，保留解压源与下载缓存
   --clear-env              清 IDE 配置/缓存/状态与桌面项（不碰 SDK/模拟器）
   --clear-sdk              清 SDK 与模拟器（含二次确认）
   -h, --help               帮助
 ```
+
+环境变量：`PORT_IMAGE`（默认 `port-linux-base`）、`PORT_NO_DOCKER=1`（等同
+`--local`）、`PORT_IN_DOCKER=1`（自举时自动设置，防止递归）。
 
 ## 维护清单
 
@@ -343,6 +372,9 @@ DMG 内跨平台 Python 工具，来自 DMG 非 CLI。
    去 `lib/modules`+`lib/cds`、加 `lib/skiko-awt-runtime-all` 与 `tools/dumpParser`
    Mach-O 排除）。
 3. （无需手改 IDEA 版本）构建脚本自动从 `buildNumber` 解析。
+   换版本可直接构建：`extract_mac_dmg`/`extract_cli`/`extract_idea` 会比对
+   `build/work/.stamp-*`（源文件大小/mtime/ctime，纳秒精度），不一致自动重解压；
+   要从零开始再用 `--clear-all`。
 4. 跑测试清单。
 
 ### 测试清单（构建后）
