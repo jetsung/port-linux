@@ -13,7 +13,7 @@ Linux 跨平台移植工具集 —— 收集将其他平台（主要是 Windows/
 | 案例 | 应用 | 移植方式 | 产物 | 文档 |
 |---|---|---|---|---|
 | [`mimo-desktop/`](mimo-desktop/) | Xiaomi MiMo 桌面客户端 | Linux deb + Windows exe 分层移植，内置 node-machine-id 登录修复 | rpm / deb | [README](mimo-desktop/README.md) |
-| [`deveco-studio/`](deveco-studio/) | DevEco Studio（HarmonyOS IDE） | Mac DMG + Linux CLI 工具 + IntelliJ IDEA Linux 组件重组，IDEA 基线自动解析 | 跨发行版 tar.gz | [README](deveco-studio/README.md) |
+| [`devecostudio/`](devecostudio/) | DevEco Studio（HarmonyOS IDE） | Mac DMG + Linux CLI 工具 + IntelliJ IDEA Linux 组件重组，IDEA 基线自动解析 | 跨发行版 tar.gz | [README](devecostudio/README.md) |
 | [`workbuddy/`](workbuddy/) | 腾讯 WorkBuddy（AI Agent 办公工具） | 基底合并：官方 Linux deb 为基底（rpm 兼容），合并 macOS 新版 zip 的 app.asar，复用基底 Electron runtime 与 Linux 原生模块 | deb / rpm | [README](workbuddy/README.md) |
 | [`codearts/`](codearts/) | 华为云 CodeArts 桌面智能体 | macOS zip 解压 app.asar + Electron Linux runtime；agent-kernel 从 CodeArts IDE Linux deb 提取并经 wrapper 协议转接 | deb / rpm (x64) | [README](codearts/README.md) |
 | [`deepseek-harness/`](deepseek-harness/) | DeepSeek Harness（DeepSeek 桌面智能体） | macOS DMG / Windows exe 三层移植：app.asar 解压目录运行 + 8 类原生包替换（LibreOffice 走 WASM）+ 自建 primary-runtime（Node / pnpm / CPython + wheels） | deb (x64) / rpm | [README](deepseek-harness/README.md) |
@@ -46,13 +46,13 @@ docker build -t port-linux-base .
 # 非中国网络环境：docker build --build-arg IS_CHINA=0 -t port-linux-base .
 
 # 在 port.sh 脚本及移植包所在路径下执行
-cd workbuddy   # 或 mimo-desktop / deepseek-harness / codearts / deveco-studio / open-design
+cd workbuddy   # 或 mimo-desktop / deepseek-harness / codearts / devecostudio / open-design
 docker run --rm -v "$PWD":/src port-linux-base ./port.sh -p deb
 ```
 
 产物 deb/rpm 落在各案例目录内（如 `workbuddy/build/`），经 `-v "$PWD":/src` 直接回写宿主机。
 
-`deveco-studio/port.sh` 已内置 Docker 自举：在案例目录直接执行 `./port.sh ...`
+`devecostudio/port.sh` 已内置 Docker 自举：在案例目录直接执行 `./port.sh ...`
 即自动进入 `port-linux-base`（镜像缺失时尝试用仓库根 `Dockerfile` 构建），
 无需手动 `docker run`；加 `--local` 可回到宿主直跑。
 

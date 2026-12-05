@@ -116,7 +116,7 @@ idea-*.tar.gz），按文件名 glob 自行判断。Mac 源的文件名/地址�
   --local, --no-docker     在宿主直接运行，不进入 Docker（需自行安装 7z/bsdtar/jq 等）
   --clear-all              清除中间产物与下载缓存（build/work/ 与 build/cache/）后退出，不执行构建；最终产物 build/out/ 保留
   --clear-build            清除整合包（build/work/devecostudio-*）与 Mac 权限缓存（build/work/mac_fixed），保留解压源（cli/idea/mac_dmg/mac_zip）与下载缓存，重 build 时跳过解压、重新迁移并修复 Mac 文件权限后再组装
-  --clear-env              清理 DevEco Studio 的 IDE 配置/缓存/状态（~/.cache/Huawei、~/.config/Huawei、~/.local/share/Huawei、~/.local/share/applications/jetbrains-deveco-studio.desktop）后退出，便于重新使用 IDE；不触碰 SDK / 模拟器（用 --clear-sdk）
+  --clear-env              清理 DevEco Studio 的 IDE 配置/缓存/状态（~/.cache/Huawei、~/.config/Huawei、~/.local/share/Huawei、~/.local/share/applications/jetbrains-devecostudio.desktop）后退出，便于重新使用 IDE；不触碰 SDK / 模拟器（用 --clear-sdk）
   --clear-sdk              清理 SDK 与模拟器（~/.Huawei/Sdk、~/.Huawei/Emulator 及 \$DEVECO_LIBRARY_DIR 下同名目录，体积大需重新下载）；删除前二次确认
   -h, --help               显示帮助信息并退出
 
@@ -891,7 +891,7 @@ transform_product_info() {
     --arg launcher bin/devecostudio \
     --arg java jbr/bin/java \
     --arg vmopts bin/devecostudio64.vmoptions \
-    --arg wmclass deveco-studio \
+    --arg wmclass devecostudio \
     --arg svg bin/devecostudio.svg \
     "$filter" "$src" >"$out" ||
     die "product-info.json 转换失败"
@@ -1147,8 +1147,18 @@ assemble() {
   chmod +x "$pkg/bin/devecostudio"
   cp -a "$idea/bin/fsnotifier" "$pkg/bin/fsnotifier"
   # JBR macOS 风格路径软链（部分华为插件硬编码）
+  # AutoGenerateKeyCSRUtil 在 Linux 上也使用 Mac 格式路径
+  # jbr/Contents/Home/bin/keytool，而非 jbr/bin/keytool。
+  # 因此需为 jbr/bin/ 中的每个工具创建单独的符号链接，而非
+  # 仅创建一个 bin -> ../../bin 的目录链接。
   mkdir -p "$pkg/jbr/Contents/Home/bin"
-  ln -sfn ../../bin "$pkg/jbr/Contents/Home/bin/bin"
+  local _jbr_tool
+  for _jbr_tool in "$pkg/jbr/bin"/*; do
+    [[ -e "$_jbr_tool" || -L "$_jbr_tool" ]] || continue
+    local _jbr_name
+    _jbr_name="$(basename "$_jbr_tool")"
+    ln -sfn "../../../bin/$_jbr_name" "$pkg/jbr/Contents/Home/bin/$_jbr_name"
+  done
   # 原生库目录（来自 IDEA）
   mkdir -p "$pkg/lib/native/linux-x86_64" "$pkg/lib/pty4j/linux" \
     "$pkg/lib/jna/amd64" "$pkg/lib/skiko-awt-runtime-all"
@@ -1305,7 +1315,7 @@ clear_runtime_env() {
     "$HOME/.cache/Huawei"
     "$HOME/.config/Huawei"
     "$HOME/.local/share/Huawei"
-    "$HOME/.local/share/applications/jetbrains-deveco-studio.desktop"
+    "$HOME/.local/share/applications/jetbrains-devecostudio.desktop"
   )
   local removed=()
   for d in "${targets[@]}"; do

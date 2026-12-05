@@ -15,7 +15,7 @@
 
 # 移植脚本编写约束（port.sh）
 
-本仓库各移植脚本（`deveco-studio/`、`mimo-desktop/`、`workbuddy/`、`open-design/` 等）统一命名为所在目录下的 `port.sh`，并统一遵循以下约束，新增脚本时同样适用：
+本仓库各移植脚本（`devecostudio/`、`mimo-desktop/`、`workbuddy/`、`open-design/` 等）统一命名为所在目录下的 `port.sh`，并统一遵循以下约束，新增脚本时同样适用：
 
 ## 案例子目录结构
 
@@ -52,7 +52,7 @@ docker run --rm -it -v "$PWD":/src port-linux-base bash          # 交互式
 docker run --rm -v "$PWD":/src port-linux-base ./port.sh -p deb  # 一键构建
 ```
 
-- 脚本可选内置 Docker 自举（参考 `deveco-studio/port.sh`）：默认在
+- 脚本可选内置 Docker 自举（参考 `devecostudio/port.sh`）：默认在
   `port-linux-base` 内执行，`--local` / `PORT_NO_DOCKER=1` 回宿主直跑，
   `PORT_IN_DOCKER=1` 防递归；`--help` 与 `--clear-*` 留在宿主执行。
 - 自举时挂载 `$PWD:/src`，脚本目录只读挂载；`--install DIR` 挂到 `/install`。

@@ -1,6 +1,6 @@
 # port-linux 统一基础构建环境
 #
-# 合并各移植项目（codearts / deepseek-harness / deveco-studio / mimo-desktop /
+# 合并各移植项目（codearts / deepseek-harness / devecostudio / mimo-desktop /
 # workbuddy / open-design）在 debian:13 容器内的前置依赖，并预配置中国镜像源：
 #   - apt   → 清华 TUNA
 #   - npm   → npmmirror（同时导出 NPM_CONFIG_REGISTRY 供各脚本继承）
@@ -39,7 +39,7 @@ RUN if [ "$IS_CHINA" = "1" ]; then \
 # 依赖说明（对应各移植项目）：
 #   ca-certificates curl wget        下载源包（全部项目）
 #   unzip 7zip tar xz-utils          解 macOS zip / dmg / tar 源（workbuddy、deepseek-harness、mimo）
-#   libarchive-tools                 提供 bsdtar（deveco-studio CLI zip 解压）
+#   libarchive-tools                 提供 bsdtar（devecostudio CLI zip 解压）
 #   binutils                         ar + xz 降级打 deb（deepseek-harness、mimo）
 #   file                             识别 Mach-O / ELF，清理 darwin 原生模块（workbuddy）
 #   jq                               JSON 处理（README 汇总依赖）

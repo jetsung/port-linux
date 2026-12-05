@@ -29,7 +29,7 @@
 | `idea-<ideaver>.tar.gz` | Linux JBR、原生启动器 `fsnotifier`、`.so` 原生库 | JetBrains CDN（自动下载，或本地提供） |
 
 > 华为两个链接是签名且会过期的，需你手动从
-> <https://developer.huawei.com/consumer/cn/deveco-studio/> 下载，无需重命名
+> <https://developer.huawei.com/consumer/cn/devecostudio/> 下载，无需重命名
 > （可直接把下载地址或文件路径传给脚本，见下文「用法」）。
 > IDEA 源**默认由脚本从 Mac 的 `buildNumber` 自动解析**，一般无需手动处理；
 > 如需手动下载，Linux 版下载页面为 <https://www.jetbrains.com/idea/download/?section=linux>。
@@ -69,7 +69,7 @@ cd ..                       # 回到 port-linux 仓库根目录
 docker build -t port-linux-base .
 # 非中国网络环境：docker build --build-arg IS_CHINA=0 -t port-linux-base .
 
-cd deveco-studio
+cd devecostudio
 ./port.sh                   # 自动探测当前目录的三个源并进入容器构建
 ```
 

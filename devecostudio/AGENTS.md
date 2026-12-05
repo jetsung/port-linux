@@ -233,7 +233,7 @@ CLI zip 的 `bin/` 包装（`hvigorw`/`ohpm`/`hstack`/`codelinter`/`Emulator`）
 launcher/java/vmoptions 路径改写（`$APP_PACKAGE/Contents/` → `$IDE_HOME/`），
 过滤 macOS 专属 `--add-opens`（com.apple.*、sun.lwawt），追加 Linux add-opens
 （sun.awt.X11、com.sun.java.swing.plaf.gtk）与 native-access 标志，
-`startupWmClass=deveco-studio`。202 项的 `bootClassPathJarNames` 直接来自 DMG，
+`startupWmClass=devecostudio`。202 项的 `bootClassPathJarNames` 直接来自 DMG，
 jq 过滤器从不硬编码。
 
 ### JBR 与原生库

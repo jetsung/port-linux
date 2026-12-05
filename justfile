@@ -46,10 +46,10 @@ dsh-desktop *args:
 codearts *args:
     @just port codearts {{ args }}
 
-# 移植 deveco-studio（DevEco Studio，Mac DMG + IDEA Linux 组件 → tar.gz）
+# 移植 devecostudio（DevEco Studio，Mac DMG + IDEA Linux 组件 → tar.gz）
 [group('soft')]
-deveco-studio *args:
-    @just port deveco-studio {{ args }}
+devecostudio *args:
+    @just port devecostudio {{ args }}
 
 # 移植 open-design（Open Design，Windows x64 NSIS exe → deb/rpm）
 [group('soft')]
